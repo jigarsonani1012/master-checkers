@@ -541,6 +541,411 @@ const fillL=new THREE.DirectionalLight(0xf5f5fa,0.16); fillL.position.set(-10,18
 const fillR=new THREE.DirectionalLight(0xf5f5fa,0.16); fillR.position.set(10,18,-4); scene.add(fillR);
 const fillB=new THREE.DirectionalLight(0xffeedd,0.14); fillB.position.set(0,18,-10); scene.add(fillB);
 
+/* ============================ WORLD GEOMETRY ============================ */
+const BOARD_TOP=0.44;                  // y of playing surface
+const world=new THREE.Group(); scene.add(world);
+
+let TABLE_IMG=null,BOARD_IMG=null; const BOARD_REF={};
+/* table */
+{
+  const tex=tableTexture(); TABLE_IMG=tex.image;
+  const mat=new THREE.MeshBasicMaterial({map:tex});
+  const g=new THREE.PlaneGeometry(70,70);
+  const m=new THREE.Mesh(g,mat); m.rotation.x=-Math.PI/2; world.add(m);
+}
+
+/* board body: extruded rounded square with bevel */
+{
+  const half=4.8, rad=0.28;
+  const sh=new THREE.Shape();
+  sh.moveTo(-half+rad,-half);
+  sh.lineTo(half-rad,-half); sh.quadraticCurveTo(half,-half,half,-half+rad);
+  sh.lineTo(half,half-rad);  sh.quadraticCurveTo(half,half,half-rad,half);
+  sh.lineTo(-half+rad,half); sh.quadraticCurveTo(-half,half,-half,half-rad);
+  sh.lineTo(-half,-half+rad);sh.quadraticCurveTo(-half,-half,-half+rad,-half);
+  const geo=new THREE.ExtrudeGeometry(sh,{depth:0.34,bevelEnabled:true,bevelThickness:0.07,bevelSize:0.07,bevelSegments:2,curveSegments:6});
+  geo.rotateX(-Math.PI/2);
+  const btex=boardTexture(); BOARD_IMG=btex.image;
+  btex.repeat.set(1/10,1/10); btex.offset.set(0.5,0.5); btex.wrapS=btex.wrapT=THREE.ClampToEdgeWrapping;
+  const capMat=new THREE.MeshBasicMaterial({map:btex});
+  BOARD_REF.capMat=capMat;
+  const sideTex=tableTexture(); sideTex.repeat.set(2,0.5);
+  const sideMat=new THREE.MeshBasicMaterial({map:sideTex,color:BOARD_THEMES[SETTINGS.board].side});
+  BOARD_REF.sideMat=sideMat;
+  const board=new THREE.Mesh(geo,[capMat,sideMat]);
+  board.position.y=BOARD_TOP-0.41;
+  world.add(board);
+}
+
+/* -------------------------- piece construction ------------------------- */
+function pieceProfile(){
+  // lathe profile of a solid luxury tournament checkers stone (x = radius, y = height)
+  const R=0.395, H=0.200, pts=[];
+  pts.push(new THREE.Vector2(0.0, 0.002));
+  pts.push(new THREE.Vector2(R-0.045, 0.002));
+  // bottom bevel
+  for(let i=0;i<=4;i++){
+    const a=-Math.PI/2+ (i/4)*(Math.PI/2);
+    pts.push(new THREE.Vector2(R-0.045+Math.cos(a)*0.042, 0.042+Math.sin(a)*0.042));
+  }
+  // 4 precision CNC milled knurled grip grooves on side perimeter
+  pts.push(new THREE.Vector2(R, H*0.22));
+  pts.push(new THREE.Vector2(R-0.012, H*0.30));
+  pts.push(new THREE.Vector2(R, H*0.38));
+  pts.push(new THREE.Vector2(R-0.012, H*0.46));
+  pts.push(new THREE.Vector2(R, H*0.54));
+  pts.push(new THREE.Vector2(R-0.012, H*0.62));
+  pts.push(new THREE.Vector2(R, H*0.70));
+  pts.push(new THREE.Vector2(R-0.012, H*0.78));
+  pts.push(new THREE.Vector2(R, H*0.84));
+  // bullnose upper rim bevel
+  for(let i=0;i<=4;i++){
+    const a=(i/4)*(Math.PI/2);
+    pts.push(new THREE.Vector2(R-0.040+Math.cos(a)*0.038, H-0.038+Math.sin(a)*0.038));
+  }
+  // deep carved recess well (drops well below inlay plane to eliminate Z-fighting)
+  pts.push(new THREE.Vector2(R-0.050, H-0.012));
+  pts.push(new THREE.Vector2(R-0.070, H-0.036));
+  pts.push(new THREE.Vector2(0.0, H-0.036));
+  return pts;
+}
+const PROFILE=pieceProfile();
+const bodyGeo=new THREE.LatheGeometry(PROFILE,44);
+const inlayGeo=new THREE.CircleGeometry(0.338,44).rotateX(-Math.PI/2);
+
+const crownRimGeo=new THREE.TorusGeometry(0.355, 0.015, 16, 44).rotateX(Math.PI/2);
+const crownRimMat=new THREE.MeshPhysicalMaterial({color:0xd97706,metalness:0.25,roughness:0.65,clearcoat:0.0,clearcoatRoughness:1.0,reflectivity:0.10});
+
+const pieceShadowTex=makeContactShadowTexture();
+const pieceShadowMat=new THREE.MeshBasicMaterial({map:pieceShadowTex,transparent:true,opacity:0.55,depthWrite:false});
+const pieceShadowGeo=new THREE.PlaneGeometry(0.88,0.88).rotateX(-Math.PI/2);
+
+const matGold=new THREE.MeshPhysicalMaterial({color:0xffffff,metalness:0.0,roughness:0.80,clearcoat:0.0,clearcoatRoughness:1.0,reflectivity:0.05,envMapIntensity:0.05});
+const matDark=new THREE.MeshPhysicalMaterial({color:0x111111,metalness:0.0,roughness:0.80,clearcoat:0.0,clearcoatRoughness:1.0,reflectivity:0.05,envMapIntensity:0.05});
+const emblemTex={g0:null,g1:null,d0:null,d1:null};
+const inlayMat={
+  g0:new THREE.MeshPhysicalMaterial({metalness:0.0,roughness:0.82,clearcoat:0.0,clearcoatRoughness:1.0,reflectivity:0.05}),
+  g1:new THREE.MeshPhysicalMaterial({metalness:0.0,roughness:0.82,clearcoat:0.0,clearcoatRoughness:1.0,reflectivity:0.05}),
+  d0:new THREE.MeshPhysicalMaterial({metalness:0.0,roughness:0.82,clearcoat:0.0,clearcoatRoughness:1.0,reflectivity:0.05}),
+  d1:new THREE.MeshPhysicalMaterial({metalness:0.0,roughness:0.82,clearcoat:0.0,clearcoatRoughness:1.0,reflectivity:0.05})
+};
+function applyPieceSet(){
+  const P=PIECE_SETS[SETTINGS.pieces];
+  matGold.color.setHex(P.a.col); matGold.metalness=0.0; matGold.roughness=0.80;
+  matDark.color.setHex(P.b.col); matDark.metalness=0.0; matDark.roughness=0.80;
+  matGold.envMapIntensity = 0.05; matDark.envMapIntensity = 0.05;
+  for(const k of ['g0','g1','d0','d1']){
+    if(emblemTex[k]){
+      if(emblemTex[k].map) emblemTex[k].map.dispose();
+      if(emblemTex[k].bump) emblemTex[k].bump.dispose();
+    }
+  }
+  emblemTex.g0=emblemTexture(false,P.a.emb); emblemTex.g1=emblemTexture(true,P.a.emb);
+  emblemTex.d0=emblemTexture(false,P.b.emb); emblemTex.d1=emblemTexture(true,P.b.emb);
+  for(const k of ['g0','g1','d0','d1']){
+    inlayMat[k].map=emblemTex[k].map;
+    inlayMat[k].bumpMap=emblemTex[k].bump;
+    inlayMat[k].bumpScale=0.0015;
+    inlayMat[k].metalness=0.0;
+    inlayMat[k].roughness=0.82;
+    inlayMat[k].clearcoat=0.0;
+    inlayMat[k].needsUpdate=true;
+  }
+  // HUD discs
+  const css=(pal)=>`radial-gradient(circle at 34% 30%,${pal[0]},${pal[1]} 50%,${pal[2]})`;
+  if($('youDisc')) $('youDisc').style.background=css(P.a.ui);
+  if($('oppDisc')) $('oppDisc').style.background=css(P.b.ui);
+  document.documentElement.style.setProperty('--pa',P.a.ui[1]);
+  document.documentElement.style.setProperty('--pb',P.b.ui[1]);
+}
+applyPieceSet();
+
+function makePiece(side){                       // side: 1 gold, -1 dark
+  const g=new THREE.Group();
+  const mat = side>0?matGold:matDark;
+
+  // Contact ambient occlusion shadow
+  const pShadow=new THREE.Mesh(pieceShadowGeo,pieceShadowMat);
+  pShadow.position.y=0.002;
+  g.add(pShadow);
+
+  const body=new THREE.Mesh(bodyGeo,mat); body.castShadow=true; body.receiveShadow=true; g.add(body);
+
+  const inlay=new THREE.Mesh(inlayGeo, side>0?inlayMat.g0:inlayMat.d0);
+  inlay.position.y=0.186; inlay.castShadow=false; inlay.receiveShadow=true; g.add(inlay);
+  g.userData={side,king:false,body,inlay};
+  return g;
+}
+
+/* ----------------------------- highlights ------------------------------ */
+const hlGroup=new THREE.Group(); world.add(hlGroup);
+
+function makeSelTileTexture(){
+  const S=512, c=cnv(S,S), x=c.getContext('2d');
+  
+  // 1. Full square luminous color wash base
+  x.fillStyle = 'rgba(255, 255, 255, 0.40)';
+  x.fillRect(0, 0, S, S);
+
+  // 2. Soft glowing halo bloom in center radiating past the piece silhouette
+  const halo = x.createRadialGradient(S/2, S/2, S*0.05, S/2, S/2, S*0.48);
+  halo.addColorStop(0, 'rgba(255, 255, 255, 0.58)');
+  halo.addColorStop(0.35, 'rgba(255, 255, 255, 0.42)');
+  halo.addColorStop(0.70, 'rgba(255, 255, 255, 0.18)');
+  halo.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+  x.fillStyle = halo;
+  x.fillRect(0, 0, S, S);
+
+  // 3. Crisp outer beveled border rim
+  x.lineWidth = 6;
+  x.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  x.strokeRect(3, 3, S-6, S-6);
+
+  // 4. Subtle elegant inset framing
+  x.lineWidth = 2;
+  x.strokeStyle = 'rgba(255, 255, 255, 0.40)';
+  x.strokeRect(10, 10, S-20, S-20);
+
+  // 5. Polished corner brackets
+  const cr = 28;
+  x.lineWidth = 4;
+  x.strokeStyle = 'rgba(255, 255, 255, 0.90)';
+  // Top-left
+  x.beginPath(); x.moveTo(6, 6+cr); x.lineTo(6, 6); x.lineTo(6+cr, 6); x.stroke();
+  // Top-right
+  x.beginPath(); x.moveTo(S-6-cr, 6); x.lineTo(S-6, 6); x.lineTo(S-6, 6+cr); x.stroke();
+  // Bottom-left
+  x.beginPath(); x.moveTo(6, S-6-cr); x.lineTo(6, S-6); x.lineTo(6+cr, S-6); x.stroke();
+  // Bottom-right
+  x.beginPath(); x.moveTo(S-6-cr, S-6); x.lineTo(S-6, S-6); x.lineTo(S-6, S-6-cr); x.stroke();
+
+  const t=new THREE.CanvasTexture(c);
+  t.colorSpace=THREE.SRGBColorSpace;
+  t.anisotropy=8;
+  return t;
+}
+
+function makeContactShadowTexture(){
+  const S=128, c=cnv(S,S), x=c.getContext('2d');
+  const g=x.createRadialGradient(S/2,S/2,0,S/2,S/2,S/2);
+  g.addColorStop(0,'rgba(0,0,0,0.68)');
+  g.addColorStop(0.5,'rgba(0,0,0,0.28)');
+  g.addColorStop(1,'rgba(0,0,0,0)');
+  x.fillStyle=g;
+  x.fillRect(0,0,S,S);
+  const t=new THREE.CanvasTexture(c);
+  t.colorSpace=THREE.SRGBColorSpace;
+  return t;
+}
+
+const selTileTex=makeSelTileTexture();
+const selTileMat=new THREE.MeshBasicMaterial({map:selTileTex,color:0x38bdf8,transparent:true,opacity:.85,depthWrite:false});
+const selTile=new THREE.Mesh(new THREE.PlaneGeometry(0.992,0.992).rotateX(-Math.PI/2), selTileMat);
+selTile.visible=false; selTile.position.y=BOARD_TOP+0.005; world.add(selTile);
+
+const selShadowTex=makeContactShadowTexture();
+const selShadowMat=new THREE.MeshBasicMaterial({map:selShadowTex,transparent:true,opacity:.55,depthWrite:false});
+const selShadow=new THREE.Mesh(new THREE.PlaneGeometry(0.86,0.86).rotateX(-Math.PI/2), selShadowMat);
+selShadow.visible=false; selShadow.position.y=BOARD_TOP+0.004; world.add(selShadow);
+
+function makeLastMoveTexture(isDest){
+  const S=512, c=cnv(S,S), x=c.getContext('2d');
+  
+  // 1. Soft glowing gradient radial halo
+  const halo = x.createRadialGradient(S/2, S/2, S*0.05, S/2, S/2, S*0.48);
+  halo.addColorStop(0, isDest ? 'rgba(255, 255, 255, 0.50)' : 'rgba(255, 255, 255, 0.35)');
+  halo.addColorStop(0.50, isDest ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.18)');
+  halo.addColorStop(0.85, 'rgba(255, 255, 255, 0.08)');
+  halo.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+  x.fillStyle = halo;
+  x.fillRect(0, 0, S, S);
+
+  // 2. Base perimeter soft tint
+  x.fillStyle = isDest ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.10)';
+  x.fillRect(0, 0, S, S);
+
+  // 3. Subtle outer border rim
+  x.lineWidth = 4;
+  x.strokeStyle = isDest ? 'rgba(255, 255, 255, 0.70)' : 'rgba(255, 255, 255, 0.45)';
+  x.strokeRect(3, 3, S-6, S-6);
+
+  // 4. Delicate corner brackets
+  const cr = 20;
+  x.lineWidth = 3;
+  x.strokeStyle = isDest ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.60)';
+  // Top-left
+  x.beginPath(); x.moveTo(6, 6+cr); x.lineTo(6, 6); x.lineTo(6+cr, 6); x.stroke();
+  // Top-right
+  x.beginPath(); x.moveTo(S-6-cr, 6); x.lineTo(S-6, 6); x.lineTo(S-6, 6+cr); x.stroke();
+  // Bottom-left
+  x.beginPath(); x.moveTo(6, S-6-cr); x.lineTo(6, S-6); x.lineTo(6+cr, S-6); x.stroke();
+  // Bottom-right
+  x.beginPath(); x.moveTo(S-6-cr, S-6); x.lineTo(S-6, S-6); x.lineTo(S-6, S-6-cr); x.stroke();
+
+  const t=new THREE.CanvasTexture(c);
+  t.colorSpace=THREE.SRGBColorSpace;
+  t.anisotropy=8;
+  return t;
+}
+
+const lastFromTex=makeLastMoveTexture(false);
+const lastToTex=makeLastMoveTexture(true);
+
+const lastFromMat=new THREE.MeshBasicMaterial({map:lastFromTex,color:0xf59e0b,transparent:true,opacity:.75,depthWrite:false});
+const lastToMat=new THREE.MeshBasicMaterial({map:lastToTex,color:0xfbbf24,transparent:true,opacity:.85,depthWrite:false});
+
+const lastFrom=new THREE.Mesh(new THREE.PlaneGeometry(0.992,0.992).rotateX(-Math.PI/2), lastFromMat);
+const lastTo=new THREE.Mesh(new THREE.PlaneGeometry(0.992,0.992).rotateX(-Math.PI/2), lastToMat);
+lastFrom.visible=lastTo.visible=false;
+lastFrom.position.y=lastTo.position.y=BOARD_TOP+0.004; world.add(lastFrom,lastTo);
+
+function makeDotTexture(){
+  const S=128, c=cnv(S,S), x=c.getContext('2d');
+  const cx=S/2, cy=S/2, r=S*0.44;
+  
+  // Clean, uniform emerald green disc with smooth antialiased edge
+  const g=x.createRadialGradient(cx, cy, r - 2.5, cx, cy, r + 1);
+  g.addColorStop(0, '#22c55e');
+  g.addColorStop(0.88, '#22c55e');
+  g.addColorStop(1.0, 'rgba(34, 197, 94, 0)');
+  
+  x.fillStyle=g;
+  x.beginPath();
+  x.arc(cx, cy, r + 1, 0, Math.PI * 2);
+  x.fill();
+
+  const t=new THREE.CanvasTexture(c);
+  t.colorSpace=THREE.SRGBColorSpace;
+  t.anisotropy=8;
+  return t;
+}
+
+const dotTex=makeDotTexture();
+const dotGeo=new THREE.PlaneGeometry(0.38,0.38).rotateX(-Math.PI/2);
+const dotMat=new THREE.MeshBasicMaterial({map:dotTex,transparent:true,opacity:0.88,depthWrite:false});
+
+function makeCapTileTexture(){
+  const S=512, c=cnv(S,S), x=c.getContext('2d');
+  
+  // 1. Full square luminous ruby color wash base
+  x.fillStyle = 'rgba(255, 255, 255, 0.36)';
+  x.fillRect(0, 0, S, S);
+
+  // 2. Soft glowing halo bloom radiating from center
+  const halo = x.createRadialGradient(S/2, S/2, S*0.05, S/2, S/2, S*0.48);
+  halo.addColorStop(0, 'rgba(255, 255, 255, 0.65)');
+  halo.addColorStop(0.35, 'rgba(255, 255, 255, 0.44)');
+  halo.addColorStop(0.70, 'rgba(255, 255, 255, 0.18)');
+  halo.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  x.fillStyle = halo;
+  x.fillRect(0, 0, S, S);
+
+  // 3. Crisp outer beveled border rim
+  x.lineWidth = 6;
+  x.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  x.strokeRect(3, 3, S-6, S-6);
+
+  // 4. Subtle elegant inset framing
+  x.lineWidth = 2;
+  x.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+  x.strokeRect(10, 10, S-20, S-20);
+
+  // 5. Polished corner brackets
+  const cr = 28;
+  x.lineWidth = 4;
+  x.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  // Top-left
+  x.beginPath(); x.moveTo(6, 6+cr); x.lineTo(6, 6); x.lineTo(6+cr, 6); x.stroke();
+  // Top-right
+  x.beginPath(); x.moveTo(S-6-cr, 6); x.lineTo(S-6, 6); x.lineTo(S-6, 6+cr); x.stroke();
+  // Bottom-left
+  x.beginPath(); x.moveTo(6, S-6-cr); x.lineTo(6, S-6); x.lineTo(6+cr, S-6); x.stroke();
+  // Bottom-right
+  x.beginPath(); x.moveTo(S-6-cr, S-6); x.lineTo(S-6, S-6); x.lineTo(S-6, S-6-cr); x.stroke();
+
+  // 6. Central delicate landing diamond pip
+  const cx = S/2, cy = S/2, dSize = 14;
+  x.fillStyle = 'rgba(255, 255, 255, 0.95)';
+  x.beginPath();
+  x.moveTo(cx, cy - dSize);
+  x.lineTo(cx + dSize, cy);
+  x.lineTo(cx, cy + dSize);
+  x.lineTo(cx - dSize, cy);
+  x.closePath();
+  x.fill();
+
+  const t=new THREE.CanvasTexture(c);
+  t.colorSpace=THREE.SRGBColorSpace;
+  t.anisotropy=8;
+  return t;
+}
+
+const capTileTex=makeCapTileTexture();
+const capTileMat=new THREE.MeshBasicMaterial({map:capTileTex,color:0xff2a55,transparent:true,opacity:.85,depthWrite:false});
+const capTileGeo=new THREE.PlaneGeometry(0.992,0.992).rotateX(-Math.PI/2);
+
+const markers=[];
+function clearMarkers(){ markers.forEach(m=>{hlGroup.remove(m);}); markers.length=0; }
+function addMarker(idx,isCap){
+  const p=sqPos(idx);
+  if(isCap){
+    const m=new THREE.Mesh(capTileGeo, capTileMat.clone());
+    m.position.set(p.x, BOARD_TOP + 0.006, p.z);
+    m.userData={base:BOARD_TOP + 0.006, t:Math.random()*6, isCap:true};
+    hlGroup.add(m);
+    markers.push(m);
+  } else {
+    const m=new THREE.Mesh(dotGeo,dotMat.clone());
+    m.position.set(p.x, BOARD_TOP + (G.view==='2d'?0.014:0.016), p.z);
+    m.userData={base:BOARD_TOP + 0.016, t:Math.random()*6, isCap:false};
+    hlGroup.add(m);
+    markers.push(m);
+  }
+}
+
+/* ----------------------------- particles ------------------------------- */
+const sparkTex=sparkTexture(); const SPARK_IMG=sparkTex.image;
+class Burst{
+  constructor(n,color,size){
+    const pos=new Float32Array(n*3);
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+    this.mat=new THREE.PointsMaterial({size:size,map:sparkTex,color:color,transparent:true,
+      blending:THREE.AdditiveBlending,depthWrite:false,opacity:0});
+    this.pts=new THREE.Points(geo,this.mat); this.pts.frustumCulled=false; world.add(this.pts);
+    this.n=n; this.v=[]; this.life=0; this.dur=1;
+  }
+  fire(x,y,z,spread,up,dur,dx=0,dz=0){
+    const p=this.pts.geometry.attributes.position.array; this.v.length=0;
+    for(let i=0;i<this.n;i++){
+      p[i*3]=x; p[i*3+1]=y; p[i*3+2]=z;
+      const a=Math.random()*Math.PI*2, s=rnd(0.3,1)*spread;
+      this.v.push(Math.cos(a)*s+dx*1.2, rnd(.4,1.3)*up, Math.sin(a)*s+dz*1.2);
+    }
+    this.pts.geometry.attributes.position.needsUpdate=true;
+    this.life=0; this.dur=dur||0.85; this.mat.opacity=1;
+  }
+  update(dt){
+    if(this.mat.opacity<=0) return;
+    this.life+=dt; const t=this.life/this.dur;
+    if(t>=1){ this.mat.opacity=0; return; }
+    const p=this.pts.geometry.attributes.position.array;
+    for(let i=0;i<this.n;i++){
+      p[i*3]+=this.v[i*3]*dt; p[i*3+1]+=this.v[i*3+1]*dt; p[i*3+2]+=this.v[i*3+2]*dt;
+      this.v[i*3+1]-=5.2*dt;
+    }
+    this.pts.geometry.attributes.position.needsUpdate=true;
+    this.mat.opacity=1-t*t;
+  }
+}
+const bursts=[];
+const impactPool=[];
+function burstAt(x,y,z,spread,up,dur,color,dx=0,dz=0){}
+function impactAt(x,z,side,dx,dz){}
+function updateImpacts(dt){}
+
+
+const G={view:'3d'};
 function resize(){const w=window.innerWidth,h=window.innerHeight;renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
 window.addEventListener('resize',resize);resize();camera.position.set(0,11,11);camera.lookAt(0,0,0);
 function frame(){requestAnimationFrame(frame);renderer.render(scene,camera);}
