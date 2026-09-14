@@ -61,6 +61,48 @@ const STORE = (()=>{
   };
 })();
 
+/* ============================== AUDIO ================================== */
+const Audio2 = (()=>{
+  let ctx=null, master=null;
+  let on = STORE.get('sound') !== false;
+  function init(){
+    if(ctx) return;
+    const AC = window.AudioContext||window.webkitAudioContext; if(!AC) return;
+    ctx = new AC(); master = ctx.createGain(); master.gain.value = .55; master.connect(ctx.destination);
+  }
+  function env(node,g,a,d){ const gain=ctx.createGain(); gain.gain.setValueAtTime(0,ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(g,ctx.currentTime+a);
+    gain.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+a+d);
+    node.connect(gain); gain.connect(master); return gain; }
+  function noise(dur){ const n=Math.floor(ctx.sampleRate*dur); const buf=ctx.createBuffer(1,n,ctx.sampleRate);
+    const d=buf.getChannelData(0); for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*(1-i/n); const s=ctx.createBufferSource(); s.buffer=buf; return s; }
+  function tone(f,type,g,a,d,slide){ const o=ctx.createOscillator(); o.type=type||'sine'; o.frequency.setValueAtTime(f,ctx.currentTime);
+    if(slide) o.frequency.exponentialRampToValueAtTime(slide,ctx.currentTime+a+d);
+    env(o,g,a,d); o.start(); o.stop(ctx.currentTime+a+d+.05); return o; }
+  const api = {
+    get on(){return on;},
+    toggle(){ on=!on; STORE.set('sound', on); if(on){init(); api.ui();} return on; },
+    resume(){ init(); if(ctx && ctx.state==='suspended') ctx.resume(); },
+    place(){ if(!on)return; init(); if(!ctx)return;
+      const s=noise(.08); const bp=ctx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1500; bp.Q.value=1.2;
+      s.connect(bp); env(bp,.5,.002,.08); s.start();
+      tone(196,'sine',.35,.004,.16,110); },
+    pick(){ if(!on)return; init(); if(!ctx)return; tone(620,'triangle',.12,.003,.08); },
+    capture(){ if(!on)return; init(); if(!ctx)return;
+      const s=noise(.13); const bp=ctx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1300; bp.Q.value=.9;
+      s.connect(bp); env(bp,.42,.002,.13); s.start();
+      tone(190,'sine',.34,.003,.19,75);
+      tone(660,'triangle',.09,.002,.075,350); },
+    crown(){ if(!on)return; init(); if(!ctx)return;
+      [523,659,784,1047].forEach((f,i)=>setTimeout(()=>{ if(!ctx)return; tone(f,'triangle',.22,.01,.32); },i*85)); },
+    win(){ if(!on)return; init(); if(!ctx)return;
+      [392,523,659,784,1047].forEach((f,i)=>setTimeout(()=>{ if(!ctx)return; tone(f,'triangle',.26,.01,.5); },i*120)); },
+    lose(){ if(!on)return; init(); if(!ctx)return;
+      [392,330,262,196].forEach((f,i)=>setTimeout(()=>{ if(!ctx)return; tone(f,'sine',.26,.02,.55); },i*160)); },
+    ui(){ if(!on)return; init(); if(!ctx)return; tone(430,'square',.07,.002,.06); }
+  };
+  return api;
+})();
 
 /* ========================= PROCEDURAL TEXTURES ========================== */
 function cnv(w,h){ const c=document.createElement('canvas'); c.width=w; c.height=h; return c; }
