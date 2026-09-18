@@ -986,6 +986,172 @@ function burstAt(x,y,z,spread,up,dur,color,dx=0,dz=0){}
 function impactAt(x,z,side,dx,dz){}
 function updateImpacts(dt){}
 
+/* =============================== RULES ================================= */
+const EMPTY=0;
+function idx(r,c){return r*8+c;}
+function rowOf(i){return i>>3;} function colOf(i){return i&7;}
+function sqPos(i){ return {x:(colOf(i)-3.5), z:(rowOf(i)-3.5)}; }
+
+function newBoard(){
+  const b=new Int8Array(64);
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    if((r+c)%2!==1) continue;
+    if(r<3) b[idx(r,c)]=-1;          // dark (top, moves down / +r)
+    else if(r>4) b[idx(r,c)]=1;      // gold (bottom, moves up / -r)
+  }
+  return b;
+}
+const DIRS=[[-1,-1],[-1,1],[1,-1],[1,1]];
+function dirsFor(p){
+  if(Math.abs(p)===2) return DIRS;
+  return p>0?[DIRS[0],DIRS[1]]:[DIRS[2],DIRS[3]];
+}
+function promoRow(side){ return side>0?0:7; }
+
+function genMoves(b,side){
+  const caps=[],quiet=[];
+  for(let i=0;i<64;i++){
+    const p=b[i]; if(p===0||Math.sign(p)!==side) continue;
+    jumpSearch(b,i,i,p,side,[],[],caps);
+  }
+  if(caps.length) return caps;
+  for(let i=0;i<64;i++){
+    const p=b[i]; if(p===0||Math.sign(p)!==side) continue;
+    const r=rowOf(i),c=colOf(i);
+    for(const[dr,dc]of dirsFor(p)){
+      const nr=r+dr,nc=c+dc;
+      if(nr<0||nr>7||nc<0||nc>7) continue;
+      const j=idx(nr,nc);
+      if(b[j]===0){
+        const crown = Math.abs(p)===1 && nr===promoRow(side);
+        quiet.push({from:i,to:j,caps:[],path:[j],crown});
+      }
+    }
+  }
+  return quiet;
+}
+function jumpSearch(b,start,cur,p,side,captured,path,out){
+  const r=rowOf(cur),c=colOf(cur);
+  let found=false;
+  for(const[dr,dc]of dirsFor(p)){
+    const mr=r+dr,mc=c+dc,lr=r+2*dr,lc=c+2*dc;
+    if(lr<0||lr>7||lc<0||lc>7) continue;
+    const mi=idx(mr,mc),li=idx(lr,lc);
+    const mv=b[mi];
+    if(mv===0||Math.sign(mv)===side) continue;
+    if(captured.indexOf(mi)>=0) continue;
+    if(b[li]!==0 && li!==start) continue;
+    found=true;
+    const crowning = Math.abs(p)===1 && lr===promoRow(side);
+    const np=crowning?p*2:p;
+    // temporarily apply
+    const savedM=b[mi], savedL=b[li], savedC=b[cur];
+    b[cur]=0; b[mi]=0; b[li]=np;
+    const ncap=captured.concat([mi]), npath=path.concat([li]);
+    let extended=false;
+    if(!crowning) extended=jumpSearch(b,start,li,np,side,ncap,npath,out);
+    if(!extended) out.push({from:start,to:li,caps:ncap,path:npath,crown:crowning});
+    b[cur]=savedC; b[mi]=savedM; b[li]=savedL;
+  }
+  return found;
+}
+function applyMove(b,m){
+  const p=b[m.from];
+  b[m.from]=0;
+  for(const ci of m.caps) b[ci]=0;
+  b[m.to]= m.crown? p*2 : p;
+}
+
+/* ================================ AI =================================== */
+const AI={
+  depthFor(d){ return d===0?2:d===1?4:6; },
+  budget(d){ return d===0?35:d===1?70:130; },
+  nodes:0, deadline:0, stop:false,
+
+  evaluate(b){
+    let s=0, goldMob=0, darkMob=0;
+    for(let i=0;i<64;i++){
+      const p=b[i]; if(!p) continue;
+      const r=rowOf(i), c=colOf(i);
+      const king=Math.abs(p)===2, side=Math.sign(p);
+      let v=king?205:110;
+      if(!king) v += side>0 ? (7-r)*5 : r*5;             // advancement
+      // centre control
+      const cd=Math.abs(3.5-c)+Math.abs(3.5-r);
+      v += (7-cd)*1.6;
+      // edge safety
+      if(c===0||c===7) v+=6;
+      // keep back row early
+      if(!king && ((side>0&&r===7)||(side<0&&r===0))) v+=10;
+      s += side*v;
+    }
+    // mobility (cheap: count simple diagonal freedoms)
+    for(let i=0;i<64;i++){
+      const p=b[i]; if(!p) continue;
+      const r=rowOf(i),c=colOf(i),side=Math.sign(p);
+      for(const[dr,dc]of dirsFor(p)){
+        const nr=r+dr,nc=c+dc;
+        if(nr<0||nr>7||nc<0||nc>7) continue;
+        if(b[idx(nr,nc)]===0){ side>0?goldMob++:darkMob++; }
+      }
+    }
+    s += (goldMob-darkMob)*1.4;
+    return s;                                             // + = good for gold
+  },
+
+  search(b,side,depth,alpha,beta,ply){
+    if((++this.nodes & 127)===0 && performance.now()>this.deadline) this.stop=true;
+    const moves=genMoves(b,side);
+    if(!moves.length) return -100000+ply;                 // side to move loses
+    const forced = moves.length===1;
+    if(depth<=0 && !(moves[0].caps.length && ply<16) && !forced) return side*this.evaluate(b);
+    if(this.stop) return side*this.evaluate(b);
+    if(ply>20) return side*this.evaluate(b);
+    // move ordering: most captures first
+    if(moves.length>1) moves.sort((x,y)=>y.caps.length-x.caps.length);
+    let best=-1e9;
+    const nb=_boardStack[ply]||new Int8Array(64);
+    for(const m of moves){
+      nb.set(b); applyMove(nb,m);
+      const sc=-this.search(nb,-side,depth-1,-beta,-alpha,ply+1);
+      if(sc>best) best=sc;
+      if(best>alpha) alpha=best;
+      if(alpha>=beta) break;
+      if(this.stop) break;
+    }
+    return best;
+  },
+
+  pick(b,side,level){
+    const moves=genMoves(b,side);
+    if(!moves.length) return null;
+    if(moves.length===1) return moves[0];
+    if(level===0 && Math.random()<0.35) return moves[Math.floor(Math.random()*moves.length)];
+    this.nodes=0; this.stop=false;
+    this.deadline=performance.now()+this.budget(level);
+    const maxD=this.depthFor(level);
+    let best=moves[0], bestScore=-1e9;
+    const nb=_boardStack[0];
+    for(let d=2; d<=maxD; d+=1){
+      let localBest=null, localScore=-1e9;
+      const ordered = moves.slice().sort((x,y)=>y.caps.length-x.caps.length);
+      let alpha=-1e9;
+      for(const m of ordered){
+        nb.set(b); applyMove(nb,m);
+        let sc=-this.search(nb,-side,d-1,-1e9,-alpha,1);
+        sc += (Math.random()-0.5)*(level===2?1.5:level===1?5:14);
+        if(sc>localScore){ localScore=sc; localBest=m; }
+        if(sc>alpha) alpha=sc;
+        if(this.stop) break;
+      }
+      if(localBest){ best=localBest; bestScore=localScore; }
+      if(this.stop || performance.now()>this.deadline) break;
+    }
+    return best;
+  }
+};
+const _boardStack=Array.from({length:36},()=>new Int8Array(64));
+
 
 const G={view:'3d'};
 function resize(){const w=window.innerWidth,h=window.innerHeight;renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
