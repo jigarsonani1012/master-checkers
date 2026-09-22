@@ -1152,9 +1152,732 @@ const AI={
 };
 const _boardStack=Array.from({length:36},()=>new Int8Array(64));
 
+/* ============================= GAME STATE =============================== */
+const G={
+  view: STORE.get('view') === '2d' ? '2d' : '3d',
+  mode:'menu',            // menu | cpu | friend
+  level:1,
+  board:newBoard(),
+  turn:1,                 // 1 gold (player / P1), -1 dark
+  meshes:new Array(64).fill(null),
+  selected:-1,
+  legal:[],
+  chainFrom:-1,
+  hover:-1,
+  busy:false,
+  over:false,
+  p1Name: 'Player 1',
+  p2Name: 'Player 2',
+  startTime:0, elapsed:0, moves:0,
+  moveHistory:[],
+  capturedBy:{1:0,'-1':0},
+  trays:{1:[], '-1':[]},
+  moving:new Set(),
+  anims:[]
+};
 
-const G={view:'3d'};
-function resize(){const w=window.innerWidth,h=window.innerHeight;renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
-window.addEventListener('resize',resize);resize();camera.position.set(0,11,11);camera.lookAt(0,0,0);
-function frame(){requestAnimationFrame(frame);renderer.render(scene,camera);}
+function clearPieces(){
+  G.moving.forEach(mesh=>world.remove(mesh));
+  G.moving.clear();
+  for(let i=0;i<64;i++){ if(G.meshes[i]){ world.remove(G.meshes[i]); G.meshes[i]=null; } }
+  [1,-1].forEach(s=>{ G.trays[s].forEach(m=>world.remove(m)); G.trays[s]=[]; });
+}
+function pieceFacing(side){ return side > 0 ? 0 : Math.PI; }
+
+function buildPieces(){
+  clearPieces();
+  for(let i=0;i<64;i++){
+    const v=G.board[i]; if(!v) continue;
+    const side=Math.sign(v);
+    const m=makePiece(side);
+    const p=sqPos(i); m.position.set(p.x,BOARD_TOP,p.z);
+    m.rotation.y=pieceFacing(side);
+    setKing(m,Math.abs(v)===2);
+    world.add(m); G.meshes[i]=m;
+  }
+}
+function setKing(mesh,on){
+  mesh.userData.king=on;
+  const side=mesh.userData.side;
+  mesh.rotation.y=pieceFacing(side);
+  if(mesh.userData.kingStack) mesh.userData.kingStack.visible = false;
+  if(mesh.userData.crownRim) mesh.userData.crownRim.visible = false;
+  if(mesh.userData.inlay){
+    mesh.userData.inlay.position.y = 0.186;
+    mesh.userData.inlay.material = side>0 ? (on?inlayMat.g1:inlayMat.g0) : (on?inlayMat.d1:inlayMat.d0);
+  }
+}
+
+/* --------------------------- tween engine ------------------------------ */
+function tween(dur,onUpdate,onDone,delay){
+  G.anims.push({t:-(delay||0),dur,onUpdate,onDone});
+}
+function updateAnims(dt){
+  for(let i=G.anims.length-1;i>=0;i--){
+    const a=G.anims[i]; a.t+=dt;
+    if(a.t<0) continue;
+    const k=clamp(a.t/a.dur,0,1);
+    a.onUpdate(k);
+    if(k>=1){ G.anims.splice(i,1); a.onDone&&a.onDone(); }
+  }
+}
+const animsRunning=()=>G.anims.length>0;
+
+/* ------------------------- move presentation --------------------------- */
+function trayTarget(side,n){
+  // captured pieces are set aside next to the board (beside it in landscape, above/below in portrait)
+  const dir = side>0? 1 : -1;
+  if(PORTRAIT){
+    const col=n%6, row=Math.floor(n/6)%2, layer=Math.floor(n/12);
+    return { x: -2.35 + col*0.94, y: 0.002 + layer*0.21, z: dir * (5.25 + row*0.86) };
+  }
+  const col=n%2, row=Math.floor(n/2)%6, layer=Math.floor(n/12);
+  return { x: dir * (5.55 + col*0.88), y: 0.002 + layer*0.21, z: -2.25 + row*0.90 };
+}
+function relayoutTrays(){
+  [1,-1].forEach(side=>{
+    G.trays[side].forEach((mesh,i)=>{ const t=trayTarget(side,i); mesh.position.set(t.x,t.y,t.z); });
+  });
+}
+
+function animateMove(m, done){
+  const mesh=G.meshes[m.from];
+  G.meshes[m.from]=null;
+  G.moving.add(mesh);
+  const startSq=m.from;
+  let prev=startSq;
+  const steps=m.path.map((to,i)=>({to,cap:m.caps[i]!==undefined?m.caps[i]:null}));
+  let si=0;
+  const doStep=()=>{
+    if(si>=steps.length){ finish(); return; }
+    const st=steps[si++];
+    const a=sqPos(prev), b=sqPos(st.to);
+    const jump = st.cap!=null;
+    const dur = jump ? 0.28 : 0.22;
+    const lift = jump ? 0.62 : 0.20;
+    const rotSpin = jump ? rnd(0.3,0.6)*(Math.random()<.5?-1:1) : rnd(0.08,0.18);
+    const startRot=mesh.rotation.y;
+    const targetFacing = pieceFacing(mesh.userData.side);
+    mesh.userData.motion={from:a,to:b,k:0,jump};
+    let capDone=false;
+    tween(dur,(k)=>{
+      const e=0.5 - 0.5 * Math.cos(Math.PI * k);
+      mesh.userData.motion.k=e;
+      mesh.position.x=lerp(a.x,b.x,e);
+      mesh.position.z=lerp(a.z,b.z,e);
+      const arc=Math.sin(Math.PI*k);
+      mesh.position.y=BOARD_TOP + arc*lift;
+      mesh.rotation.y=lerp(startRot+rotSpin*e, targetFacing, e);
+      mesh.rotation.z=(b.x-a.x)*Math.sin(Math.PI*k)*(jump?0.05:0.025);
+      if(jump && !capDone && k>0.48){
+        capDone=true;
+        removePiece(st.cap,(b.x-a.x)*0.5,(b.z-a.z)*0.5);
+      }
+    },()=>{
+      mesh.position.set(b.x,BOARD_TOP,b.z);
+      mesh.rotation.z=0;
+      mesh.rotation.y=targetFacing;
+      mesh.userData.motion=null;
+      Audio2.place();
+      // subtle natural settle squash
+      tween(0.12,(k)=>{
+        const s=1+Math.sin(Math.PI*k)*0.035*(1-k);
+        mesh.scale.set(s,1-(s-1)*1.1,s);
+      },()=>mesh.scale.set(1,1,1));
+      burstAt(b.x,BOARD_TOP+0.02,b.z,0.35,0.18,0.25,0xffdca0);
+      prev=st.to;
+      doStep();
+    });
+  };
+  const finish=()=>{
+    G.meshes[m.to]=mesh;
+    G.moving.delete(mesh);
+    const targetFacing = pieceFacing(mesh.userData.side);
+    if(m.crown){
+      setKing(mesh,true);
+      Audio2.crown();
+      tween(0.24,(k)=>{
+        const e=Math.sin(Math.PI*k);
+        mesh.position.y=BOARD_TOP + e*0.18;
+        const s=1 + e*0.08;
+        mesh.scale.set(s,1+e*0.05,s);
+      },()=>{
+        mesh.position.y=BOARD_TOP;
+        mesh.rotation.y=targetFacing;
+        mesh.scale.set(1,1,1);
+        Audio2.place();
+      });
+      tween(0.28,()=>{},done);
+    } else {
+      mesh.rotation.y=targetFacing;
+      done();
+    }
+  };
+  // pick-up
+  Audio2.pick();
+  doStep();
+}
+
+function removePiece(i,dx=0,dz=0){
+  const mesh=G.meshes[i]; if(!mesh) return;
+  G.meshes[i]=null;
+  mesh.userData.capturedFlying=true;
+  const side=mesh.userData.side;
+  const n=G.trays[side].length; G.trays[side].push(mesh);
+  const t=trayTarget(side,n);
+  const from={x:mesh.position.x,y:mesh.position.y,z:mesh.position.z};
+  const len=Math.hypot(dx,dz)||1;
+  dx/=len; dz/=len;
+  const spinSign=(dx+dz)>=0?1:-1;
+  const startRot=mesh.rotation.x;
+  const recoil={x:from.x+dx*0.35,y:BOARD_TOP+0.45,z:from.z+dz*0.35};
+  Audio2.capture();
+  impactAt(from.x,from.z,side,dx,dz);
+  // Recoil first, then tumble across to the captured-piece area.
+  tween(0.40,(k)=>{
+    if(k<0.20){
+      const e=easeOut(k/0.20);
+      mesh.position.set(lerp(from.x,recoil.x,e),lerp(from.y,recoil.y,e),lerp(from.z,recoil.z,e));
+    }else{
+      const q=(k-0.20)/0.80, e=easeInOut(q);
+      mesh.position.set(lerp(recoil.x,t.x,e),lerp(recoil.y,t.y,e)+Math.sin(Math.PI*q)*0.55,lerp(recoil.z,t.z,e));
+    }
+    mesh.rotation.x=startRot+spinSign*Math.PI*2.0*easeOut(k);
+    mesh.rotation.z=spinSign*Math.sin(Math.PI*k)*0.25;
+  },()=>{
+    mesh.position.set(t.x,t.y,t.z); mesh.rotation.set(0,rnd(0,6.28),0);
+    mesh.userData.capturedFlying=false;
+    Audio2.place();
+    tween(0.12,k=>{
+      const bounce=Math.sin(Math.PI*k)*0.14*(1-k);
+      mesh.position.y=t.y+bounce;
+      mesh.userData.trayBounce=bounce;
+      const squash=Math.sin(Math.PI*k)*0.06*(1-k);
+      mesh.scale.set(1+squash,1-squash,1+squash);
+    },()=>{mesh.position.y=t.y;mesh.userData.trayBounce=0;mesh.scale.set(1,1,1);});
+  });
+  updateHUD();
+}
+
+/* ============================== CAMERA ================================= */
+let PORTRAIT=false;
+const cam={az:0, azTarget:0, pitch:0.93, pitchTarget:0.93, radius:15.4, radiusTarget:15.4, height:1,
+           look:new THREE.Vector3(0,0.35,0), mx:0, my:0, tmx:0, tmy:0, menu:true};
+
+const _fitPts=[]; const _fitTmp=new THREE.Vector3();
+function buildFitPoints(){
+  _fitPts.length=0;
+  const is2D = G.view === '2d';
+  const b = 4.85, h = is2D ? 0.35 : 0.55;
+  const lim = is2D ? 0.92 : 0.91;
+  // Board corners
+  for(const x of [-b,b]) for(const z of [-b,b]){
+    _fitPts.push({v:new THREE.Vector3(x,0,z),lim:lim});
+    _fitPts.push({v:new THREE.Vector3(x,h,z),lim:lim});
+  }
+  // Captured pieces trays (always included in camera fitting in both 2D and 3D)
+  if(PORTRAIT){
+    for(const z of [-6.05, 6.05]) for(const x of [-2.65, 2.65]){
+      _fitPts.push({v:new THREE.Vector3(x, 0.22, z), lim: 0.93});
+    }
+  } else {
+    for(const x of [-6.35, 6.35]) for(const z of [-2.65, 2.65]){
+      _fitPts.push({v:new THREE.Vector3(x, 0.22, z), lim: 0.93});
+    }
+  }
+}
+function fitCamera(){
+  const aspect=camera.aspect;
+  const h=window.innerHeight||800;
+  const is2D = G.view === '2d';
+  
+  // Real measured top bar height (with fallback)
+  const topBarEl = document.querySelector('.bar.top');
+  const topBarH = (topBarEl && topBarEl.offsetHeight) ? topBarEl.offsetHeight : 52;
+  const topBarNDC = (topBarH / h) * 2;
+  
+  PORTRAIT = aspect < 1.12;
+  const isWideLandscape = aspect > 1.75;
+  cam.pitchTarget = is2D ? 1.5707
+                         : (cam.menu ? (PORTRAIT ? 0.82 : (isWideLandscape ? 0.72 : 0.66))
+                                     : (PORTRAIT ? 1.12 : (isWideLandscape ? 1.04 : 0.94)));
+  
+  buildFitPoints();
+  const p=cam.pitchTarget, sp=Math.sin(p), cp=Math.cos(p);
+  const keep=camera.position.clone();
+  let d=14;
+  for(let it=0;it<14;it++){
+    // Calculate exact visual vertical shift for perfect top/bottom centering in usable space
+    let vShift = 0;
+    if(!cam.menu){
+      if(is2D){
+        const vHeight = 2 * Math.max(1, d - 0.35) * Math.tan((camera.fov * Math.PI) / 360);
+        vShift = (vHeight * (topBarH / h)) / 2;
+      } else {
+        vShift = PORTRAIT ? 0.14 : (isWideLandscape ? 0.08 : 0.14);
+      }
+    }
+
+    const testAz = cam.azTarget;
+    const lx = -Math.sin(testAz) * vShift;
+    const lz = -Math.cos(testAz) * vShift;
+    cam.look.set(lx, 0.35, lz);
+    
+    camera.position.set(lx + Math.sin(testAz)*cp*d, 0.35 + sp*d, lz + Math.cos(testAz)*cp*d);
+    camera.lookAt(cam.look); camera.updateMatrixWorld(true);
+    
+    const maxHalfNDC = is2D ? (1.0 - topBarNDC / 2) * 0.94 : 0.92;
+    const botLimit = is2D ? -(1.0 - topBarNDC / 2) * 0.94 : (isWideLandscape ? -0.84 : -0.80);
+    const topLimit = 1.0 - topBarNDC;
+
+    let ratio=0;
+    for(const q of _fitPts){
+      _fitTmp.copy(q.v).project(camera);
+      const rx = Math.abs(_fitTmp.x) / q.lim;
+      
+      let ry = 0;
+      if(is2D){
+        const midNDC = -topBarNDC / 2;
+        ry = Math.abs(_fitTmp.y - midNDC) / maxHalfNDC;
+      } else {
+        const ryTop = _fitTmp.y / topLimit;
+        const ryBot = -_fitTmp.y / Math.abs(botLimit);
+        ry = Math.max(ryTop, ryBot);
+      }
+      
+      const r = Math.max(rx, ry);
+      if(r > ratio) ratio = r;
+    }
+    if(Math.abs(ratio-1)<0.002) break;
+    d = clamp(d * Math.pow(ratio, 0.88), 6, 70);
+  }
+  camera.position.copy(keep);
+  cam.radiusTarget = d*(cam.menu?1.05:1.0);
+}
+function updateCamera(dt){
+  const damp=1-Math.exp(-14*dt);
+  cam.az=lerp(cam.az,cam.azTarget,damp);
+  cam.radius=lerp(cam.radius,cam.radiusTarget,damp);
+  cam.pitch=lerp(cam.pitch,cam.pitchTarget,damp);
+  const pitch=cam.pitch;
+  const az=cam.az;
+  const r=cam.radius;
+  
+  const is2D = G.view === '2d';
+  const h = window.innerHeight || 800;
+  const aspect = camera.aspect;
+  const isWideLandscape = aspect > 1.75;
+  const topBarEl = document.querySelector('.bar.top');
+  const topBarH = (topBarEl && topBarEl.offsetHeight) ? topBarEl.offsetHeight : 56;
+  
+  let vShift = 0;
+  if(!cam.menu){
+    if(is2D){
+      const vHeight = 2 * Math.max(1, r - 0.35) * Math.tan((camera.fov * Math.PI) / 360);
+      vShift = (vHeight * (topBarH / h)) / 2;
+    } else {
+      vShift = PORTRAIT ? 0.12 : (isWideLandscape ? 0.08 : 0.14);
+    }
+  }
+  
+  const lx = -Math.sin(az) * vShift;
+  const lz = -Math.cos(az) * vShift;
+  cam.look.set(lx, 0.35, lz);
+
+  camera.position.set(
+    lx + Math.sin(az)*Math.cos(pitch)*r,
+    0.35 + Math.sin(pitch)*r,
+    lz + Math.cos(az)*Math.cos(pitch)*r
+  );
+  camera.lookAt(cam.look);
+}
+function viewForSide(side){ return side>0?0:Math.PI; }
+function setAz(target){
+  // rotate by the shortest path
+  let d=target-cam.az;
+  while(d>Math.PI){ cam.az+=Math.PI*2; d=target-cam.az; }
+  while(d<-Math.PI){ cam.az-=Math.PI*2; d=target-cam.az; }
+  cam.azTarget=target;
+}
+
+/* =============================== INPUT ================================= */
+const raycaster=new THREE.Raycaster();
+const ptr=new THREE.Vector2();
+const planeTop=new THREE.Plane(new THREE.Vector3(0,1,0),-BOARD_TOP);
+const hitPoint=new THREE.Vector3();
+let pointerDown=null;
+
+function squareAt(clientX,clientY){
+  const rect=canvas.getBoundingClientRect();
+  ptr.x=((clientX-rect.left)/rect.width)*2-1;
+  ptr.y=-((clientY-rect.top)/rect.height)*2+1;
+  raycaster.setFromCamera(ptr,camera);
+  if(!raycaster.ray.intersectPlane(planeTop,hitPoint)) return -1;
+  const c=Math.floor(hitPoint.x+4), r=Math.floor(hitPoint.z+4);
+  if(r<0||r>7||c<0||c>7) return -1;
+  return idx(r,c);
+}
+
+canvas.addEventListener('pointerdown',e=>{
+  Audio2.resume();
+  pointerDown={x:e.clientX,y:e.clientY,t:performance.now()};
+});
+canvas.addEventListener('pointermove',e=>{
+  if(G.mode==='menu'||G.busy||G.over) { canvas.style.cursor='default'; G.hover=-1; return; }
+  const sq=squareAt(e.clientX,e.clientY);
+  let hot=false;
+  if(sq>=0){
+    if(G.selected>=0 && G.legal.some(m=>m.to===sq)) hot=true;
+    else if(G.board[sq]!==0 && Math.sign(G.board[sq])===G.turn && isHumanTurn()) hot=true;
+  }
+  canvas.style.cursor=hot?'pointer':'default';
+  G.hover=hot?sq:-1;
+});
+canvas.addEventListener('pointerup',e=>{
+  if(!pointerDown) return;
+  const dx=e.clientX-pointerDown.x, dy=e.clientY-pointerDown.y;
+  const moved=Math.hypot(dx,dy);
+  const quick=performance.now()-pointerDown.t < 900;
+  pointerDown=null;
+  if(e.pointerType==='touch'){ G.hover=-1; }
+  if(moved>14) return;
+  onTap(e.clientX,e.clientY);
+});
+canvas.addEventListener('pointerleave',()=>{ G.hover=-1; });
+window.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('gesturestart',e=>e.preventDefault());
+document.addEventListener('touchmove',e=>{ if(!e.target.closest('.panel.wide, .screen')) e.preventDefault(); },{passive:false});
+let lastTouchEnd=0;
+document.addEventListener('touchend',e=>{ const n=Date.now(); if(n-lastTouchEnd<300 && !e.target.closest('button,.ibtn,.sw,.tog')) e.preventDefault(); lastTouchEnd=n; },{passive:false});
+window.visualViewport&&window.visualViewport.addEventListener('resize',()=>setTimeout(resize,50));
+
+function isHumanTurn(){
+  if(G.mode==='friend') return true;
+  return G.turn===1;
+}
+
+function firstStepOf(m){
+  const one = m.path.length===1;
+  return {from:m.from, to:m.path[0], caps:m.caps.length?[m.caps[0]]:[], path:[m.path[0]],
+          crown: one? m.crown : false, chain: !one};
+}
+function dedupeSteps(list){
+  const seen={}, out=[];
+  for(const st of list){ if(seen[st.to]) continue; seen[st.to]=1; out.push(st); }
+  return out;
+}
+function stepsForPiece(sq){
+  const all=genMoves(G.board,G.turn);
+  return dedupeSteps(all.filter(m=>m.from===sq).map(firstStepOf));
+}
+function continuationSteps(sq){
+  const p=G.board[sq]; if(!p) return [];
+  const out=[]; jumpSearch(G.board,sq,sq,p,Math.sign(p),[],[],out);
+  return dedupeSteps(out.map(m=>firstStepOf({from:sq,to:m.to,caps:m.caps,path:m.path,crown:m.crown})));
+}
+
+function onTap(cx,cy){
+  if(G.mode==='menu'||G.over||G.busy||!isHumanTurn()) return;
+  const sq=squareAt(cx,cy);
+  if(sq<0){ if(G.chainFrom<0) deselect(); return; }
+  if(G.selected>=0){
+    const mv=G.legal.filter(m=>m.to===sq);
+    if(mv.length){ const chosen=mv[0]; deselect(); playMove(chosen,true); return; }
+  }
+  if(G.chainFrom>=0){ showToast('Finish the jump'); Audio2.ui(); return; }
+  const p=G.board[sq];
+  if(p!==0 && Math.sign(p)===G.turn){
+    const ms=stepsForPiece(sq);
+    if(!ms.length){
+      const all=genMoves(G.board,G.turn);
+      if(all.length && all[0].caps.length) showToast('Capture is mandatory');
+      else showToast('That piece cannot move');
+      Audio2.ui();
+      return;
+    }
+    select(sq,ms);
+  } else deselect();
+}
+
+function select(sq,moves){
+  G.selected=sq; G.legal=moves;
+  clearMarkers();
+  if(SETTINGS.hints) moves.forEach(m=>addMarker(m.to,m.caps.length>0));
+  // show the pieces that would be captured
+  moves.forEach(m=>m.caps.forEach(ci=>{
+    const mesh=G.meshes[ci]; if(mesh) mesh.userData.doomed=true;
+  }));
+  Audio2.pick();
+}
+function deselect(){
+  if(G.selected>=0){
+    for(let i=0;i<64;i++){ const m=G.meshes[i]; if(m) m.userData.doomed=false; }
+  }
+  G.selected=-1; G.legal=[]; clearMarkers();
+  selTile.visible=false;
+  selShadow.visible=false;
+}
+
+let toastTimer=0;
+function showToast(txt){
+  const el=$('toast'); el.textContent=txt; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove('show'),1400);
+}
+
+function sqName(i){
+  const col = String.fromCharCode(65 + colOf(i));
+  const row = 8 - rowOf(i);
+  return col + row;
+}
+
+
+function renderMoveHistory(){}
+function updateDrawerStats(){}
+function openDrawer(){}
+function closeDrawer(){}
+/* ============================ TURN FLOW ================================ */
+function playMove(m, humanStep){
+  const fromName = sqName(m.from);
+  const toName = sqName(m.to);
+  const isCap = m.caps.length > 0;
+  const crownStr = m.crown ? ' 👑' : '';
+  const notStr = fromName + (isCap ? ' × ' : ' → ') + toName + crownStr;
+  
+  if(!humanStep || G.chainFrom<0){
+    G.moveHistory.push({
+      turn: G.turn,
+      from: m.from,
+      to: m.to,
+      isCap,
+      crown: m.crown,
+      text: notStr
+    });
+  } else if(G.moveHistory.length > 0){
+    // Chain jump extension
+    const last = G.moveHistory[G.moveHistory.length - 1];
+    last.text += ' × ' + toName + crownStr;
+    last.to = m.to;
+  }
+  renderMoveHistory();
+
+  G.busy=true; deselect();
+  const a=sqPos(m.from), b=sqPos(m.to);
+  if(!humanStep || G.chainFrom<0){
+    lastFrom.position.set(a.x,BOARD_TOP+0.004,a.z); lastFrom.visible=true;
+  }
+  lastTo.position.set(b.x,BOARD_TOP+0.004,b.z); lastTo.visible=true;
+  const mover=G.turn;
+  applyMove(G.board,m);
+  if(m.caps.length) G.capturedBy[mover]+= m.caps.length;
+  if(!humanStep || G.chainFrom<0) G.moves++;
+  animateMove(m,()=>{
+    // a human multi-jump continues with the same piece
+    if(humanStep && m.caps.length && !m.crown){
+      const cont=continuationSteps(m.to);
+      if(cont.length){
+        G.chainFrom=m.to; G.busy=false;
+        select(m.to,cont); updateHUD();
+        showToast('Keep jumping');
+        return;
+      }
+    }
+    G.chainFrom=-1;
+    G.turn=-G.turn;
+    G.busy=false;
+    if(G.mode==='friend' && SETTINGS.autoRotate) cam.azTarget+=Math.PI;
+    updateHUD();
+    checkEnd();
+    if(!G.over) scheduleAI();
+  });
+  updateHUD();
+}
+
+let aiTimer=0;
+function scheduleAI(){
+  if(G.mode!=='cpu'||G.turn!==-1||G.over) return;
+  G.busy=true; updateHUD();
+  clearTimeout(aiTimer);
+  aiTimer=setTimeout(()=>{
+    const m=AI.pick(G.board,-1,G.level);
+    if(!m){ G.busy=false; checkEnd(); return; }
+    G.busy=false;
+    playMove(m);
+  }, 280);
+}
+
+function checkEnd(){
+  const moves=genMoves(G.board,G.turn);
+  if(moves.length) return false;
+  const winner=-G.turn;
+  endGame(winner);
+  return true;
+}
+
+function endGame(winner){
+  G.over=true; G.busy=true; deselect();
+  const goldLeft=countSide(1), darkLeft=countSide(-1);
+  const wiped = (winner>0? darkLeft===0 : goldLeft===0);
+  setTimeout(()=>{
+    const isLose = G.mode==='cpu' && winner!==1;
+    $('over').classList.toggle('lose-screen', isLose);
+    $('overTitle').classList.toggle('lose', isLose);
+    if($('overBadge')) $('overBadge').classList.toggle('lose', isLose);
+    if($('overIconWin')) $('overIconWin').style.display = isLose ? 'none' : 'block';
+    if($('overIconLose')) $('overIconLose').style.display = isLose ? 'block' : 'none';
+    if(G.mode==='cpu'){
+      if($('overTag')) $('overTag').textContent = winner===1 ? 'VICTORY ACHIEVED' : 'MATCH CONCLUDED';
+      $('overTitle').textContent = winner===1?'You win!':'You lose';
+      $('overSub').textContent = wiped
+        ? (winner===1?'Every enemy piece captured':'All of your pieces were captured')
+        : (winner===1?'The computer has no legal moves':'You have no legal moves left');
+    }else{
+      const winName = winner===1 ? G.p1Name : G.p2Name;
+      if($('overTag')) $('overTag').textContent = `${winName.toUpperCase()} TRIUMPHS`;
+      $('overTitle').textContent = winName + ' wins!';
+      $('overSub').textContent = wiped?'Every enemy piece captured':'Opponent has no legal moves';
+    }
+    $('overTime').textContent=fmtTime(G.elapsed);
+    if($('overCap')) $('overCap').textContent = G.mode==='cpu'? G.capturedBy[1] : G.capturedBy[winner];
+    if($('overKings')) $('overKings').textContent = G.mode==='cpu' ? countKings(1) : countKings(winner);
+    $('overMoves').textContent=G.moves;
+    show('over');
+    if(G.mode==='cpu' && winner!==1) Audio2.lose(); else Audio2.win();
+    // celebration sparkles over the board
+    if(!(G.mode==='cpu'&&winner!==1)){
+      for(let i=0;i<3;i++) setTimeout(()=>burstAt(rnd(-3,3),BOARD_TOP+0.6,rnd(-3,3),2.2,2.6,1.2,0xffdf9a),i*220);
+    }
+  },700);
+}
+function countSide(s){ let n=0; for(let i=0;i<64;i++) if(G.board[i]&&Math.sign(G.board[i])===s) n++; return n; }
+function countKings(s){ let n=0; for(let i=0;i<64;i++) if(G.board[i]&&Math.abs(G.board[i])===2&&(s?Math.sign(G.board[i])===s:true)) n++; return n; }
+
+/* =============================== HUD =================================== */
+function fmtTime(s){ const m=Math.floor(s/60), ss=Math.floor(s%60);
+  return String(m).padStart(2,'0')+':'+String(ss).padStart(2,'0'); }
+
+function updateHUD(){
+  const cpu=G.mode==='cpu';
+  if($('oppName')) $('oppName').textContent = cpu? 'Computer' : G.p2Name;
+  if($('youName')) $('youName').textContent = cpu? 'You' : G.p1Name;
+  if($('oppLvl')) $('oppLvl').textContent = cpu? (['Easy','Medium','Hard'][G.level]+' · ') : '';
+  if($('oppCap')) $('oppCap').textContent=G.capturedBy[-1];
+  if($('youCap')) $('youCap').textContent=G.capturedBy[1];
+  const yourTurn=G.turn===1;
+  if($('ppYou')) $('ppYou').classList.toggle('active',yourTurn&&!G.over);
+  if($('ppOpp')) $('ppOpp').classList.toggle('active',!yourTurn&&!G.over);
+  const pill=$('turnPill');
+  if(G.over) pill.textContent='Game over';
+  else if(G.chainFrom>=0) pill.textContent='Keep jumping!';
+  else if(cpu) pill.textContent = yourTurn? (G.busy?'Moving…':'Your turn') : 'Computer is thinking…';
+  else pill.textContent = (yourTurn ? G.p1Name : G.p2Name) + "'s turn";
+
+  // Disable Restart button before the first move is played
+  const canRestart = (G.moves > 0 || G.over) && G.mode !== 'menu';
+  const br = $('btnRestart');
+  if(br){
+    br.classList.toggle('disabled', !canRestart);
+    br.title = canRestart ? 'Restart match' : 'Restart (available after first move)';
+  }
+  const dr = $('drawerRestart');
+  if(dr){
+    dr.classList.toggle('disabled', !canRestart);
+    dr.style.opacity = canRestart ? '1' : '0.45';
+    dr.style.pointerEvents = canRestart ? 'auto' : 'none';
+  }
+
+  updateDrawerStats();
+}
+
+
+function updateSoundBtn(){}
+function syncSettingsUI(){}
+/* ============================== RESIZE ================================= */
+function resize(){
+  const w=window.innerWidth,h=window.innerHeight;
+  const dpr=Math.min(window.devicePixelRatio||1,2.0);
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(w,h,false);
+  camera.aspect=w/h;
+  camera.fov = h>w? 46 : 42;
+  camera.updateProjectionMatrix();
+  fitCamera();
+  relayoutTrays();
+}
+window.addEventListener('resize',resize);
+window.addEventListener('orientationchange',()=>setTimeout(resize,120));
+
+function applyBoardTheme(){
+  const T=BOARD_THEMES[SETTINGS.board];
+  const t=boardTexture(SETTINGS.board);
+  t.repeat.set(1/10,1/10); t.offset.set(0.5,0.5); t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping;
+  const old=BOARD_REF.capMat.map;
+  BOARD_REF.capMat.map=t; BOARD_REF.capMat.needsUpdate=true;
+  if(old) old.dispose();
+  BOARD_REF.sideMat.color.setHex(T.side);
+  BOARD_REF.sideMat.needsUpdate=true;
+  selTile.material.color.setHex(T.hl);
+  BOARD_IMG=t.image;
+}
+function setBoardTheme(k){ if(!BOARD_THEMES[k]) return; SETTINGS.board=k; saveSettings(); applyBoardTheme(); syncSettingsUI(); }
+function setPieceSet(k){ if(!PIECE_SETS[k]) return; SETTINGS.pieces=k; saveSettings(); applyPieceSet(); syncSettingsUI(); }
+
+function setView(v,announce){
+  if(G.view===v) return;
+  G.view=v;
+  STORE.set('view', v);
+  fitCamera();
+  if($('btnView')) { $('btnView').textContent = v==='2d'?'3D':'2D'; $('btnView').title = v==='2d'?'Switch to 3D table view':'Switch to 2D board view'; }
+
+  document.querySelectorAll('#viewSeg .segb').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  if(announce && G.mode!=='menu') showToast(v==='2d'?'Top-down board view':'3D table view');
+}
+
+/* =============================== LOOP ================================== */
+let last=performance.now(), acc=0, perfAcc=0, perfN=0, perfChecked=false;
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=Math.min((now-last)/1000,0.05); last=now;
+
+  updateAnims(dt);
+  bursts.forEach(b=>b.update(dt));
+  updateImpacts(dt);
+
+  // menu idle orbit
+  if(cam.menu && SETTINGS.autoRotate){ cam.azTarget-=dt*0.11; cam.az-=dt*0.11; }
+
+  // timer elapsed tracking
+  if(G.mode!=='menu'&&!G.over&&!$('confirm').classList.contains('show')&&!$('settings').classList.contains('show')){
+    G.elapsed+=dt;
+  }
+
+  // marker pulse
+  const t=now*0.004;
+  for(const m of markers){
+    if(m.userData.isCap){
+      const pulse = Math.sin(t*3.2 + m.userData.t);
+      m.material.opacity = 0.72 + pulse*0.22;
+      m.position.y = BOARD_TOP + 0.006;
+    } else {
+      if(G.view!=='2d'){
+        m.position.y = m.userData.base + Math.sin(t*1.6+m.userData.t)*0.006;
+      } else {
+        m.position.y = BOARD_TOP + 0.014;
+      }
+      m.material.opacity = 0.82 + Math.sin(t*2.4+m.userData.t)*0.16;
+    }
+  }
+  for(let i=0;i<64;i++){
+    const m=G.meshes[i];
+    if(m&&m.userData.doomed){ m.rotation.y+=dt*1.8; }
+  }
+  updateCamera(dt);
+  renderer.render(scene,camera);
+}
+
+/* ============================== BOOT =================================== */
+selTile.material.color.setHex(BOARD_THEMES[SETTINGS.board].hl);
+resize();
+(function(){ const v=G.view; G.view = v==='2d'?'3d':'2d'; setView(v,false); })();
+toMenu();
+cam.az=cam.azTarget=-0.55;
 requestAnimationFrame(frame);
