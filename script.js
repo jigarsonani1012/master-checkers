@@ -1630,11 +1630,50 @@ function sqName(i){
   return col + row;
 }
 
+function renderMoveHistory(){
+  const container = $('movesList');
+  if(!container) return;
+  if(!G.moveHistory || !G.moveHistory.length){
+    container.innerHTML = '<div class="no-moves">No moves played yet</div>';
+    return;
+  }
+  let html = '';
+  for(let i = 0; i < G.moveHistory.length; i += 2){
+    const moveNum = Math.floor(i / 2) + 1;
+    const m1 = G.moveHistory[i];
+    const m2 = G.moveHistory[i + 1];
+    const isLatest1 = i === G.moveHistory.length - 1;
+    const isLatest2 = (i + 1) === G.moveHistory.length - 1;
 
-function renderMoveHistory(){}
-function updateDrawerStats(){}
-function openDrawer(){}
-function closeDrawer(){}
+    html += `<div class="move-row">
+      <span class="move-num">${moveNum}.</span>
+      <span class="move-cell ${isLatest1 ? 'latest' : ''}">${m1 ? m1.text : ''}</span>
+      <span class="move-cell ${isLatest2 ? 'latest' : ''}">${m2 ? m2.text : ''}</span>
+    </div>`;
+  }
+  container.innerHTML = html;
+  container.scrollTop = container.scrollHeight;
+}
+
+function updateDrawerStats(){
+  $('dMode').textContent = G.mode === 'cpu' ? `vs Computer (${['Easy','Medium','Hard'][G.level]})` : `${G.p1Name} vs ${G.p2Name}`;
+  $('dMoves').textContent = G.moves;
+  $('mhdrP1').textContent = G.mode === 'cpu' ? 'You' : G.p1Name;
+  $('mhdrP2').textContent = G.mode === 'cpu' ? 'Computer' : G.p2Name;
+}
+
+function openDrawer(){
+  updateDrawerStats();
+  renderMoveHistory();
+  $('drawer').classList.add('open');
+  $('drawerOverlay').classList.add('open');
+}
+
+function closeDrawer(){
+  $('drawer').classList.remove('open');
+  $('drawerOverlay').classList.remove('open');
+}
+
 /* ============================ TURN FLOW ================================ */
 function playMove(m, humanStep){
   const fromName = sqName(m.from);
@@ -1788,9 +1827,216 @@ function updateHUD(){
   updateDrawerStats();
 }
 
+/* ============================== SCREENS ================================ */
+const screens=['menu','diff','rules','over','confirm','confirmRestart','settings','friendSetup'];
+function show(id){
+  closeDrawer();
+  screens.forEach(s=>$(s).classList.toggle('show',s===id));
+  $('hud').classList.toggle('show', id===null||id==='hud');
+  if(id==='hud'){ screens.forEach(s=>$(s).classList.remove('show')); }
+}
+function showGame(){ screens.forEach(s=>$(s).classList.remove('show')); $('hud').classList.add('show'); }
 
-function updateSoundBtn(){}
-function syncSettingsUI(){}
+function toMenu(){
+  closeDrawer();
+
+  G.mode='menu'; G.over=false; G.busy=false; G.chainFrom=-1; clearTimeout(aiTimer);
+  G.anims.length=0;
+  G.moveHistory=[];
+  renderMoveHistory();
+  deselect(); lastFrom.visible=lastTo.visible=false;
+  G.board=newBoard(); buildPieces();
+  cam.menu=true; cam.azTarget=cam.az=-0.55; fitCamera();
+  $('hud').classList.remove('show');
+  show('menu');
+}
+
+function startGame(mode,level,p1Name,p2Name){
+  closeDrawer();
+
+  G.mode=mode; G.level=level||0; G.board=newBoard(); G.turn=1;
+  if(p1Name) G.p1Name=p1Name;
+  if(p2Name) G.p2Name=p2Name;
+  G.selected=-1; G.legal=[]; G.chainFrom=-1; G.hover=-1; G.busy=false; G.over=false;
+  G.elapsed=0; G.moves=0; G.capturedBy={1:0,'-1':0};
+  G.anims.length=0;
+  G.moveHistory=[];
+  renderMoveHistory();
+  lastFrom.visible=lastTo.visible=false;
+  buildPieces();
+  cam.menu=false; setAz(viewForSide(1));
+  fitCamera();
+  showGame(); updateHUD();
+  // entry flourish: pieces drop in
+  for(let i=0;i<64;i++){
+    const m=G.meshes[i]; if(!m) continue;
+    const ty=m.position.y; m.position.y=ty+3.2+Math.random()*1.5;
+    const delay=0.03+Math.random()*0.22;
+    tween(0.45,(k)=>{ m.position.y=lerp(ty+3.2,ty,easeOut(k)); },()=>{ m.position.y=ty; },delay);
+  }
+  setTimeout(()=>Audio2.place(),420);
+}
+
+/* ---------------------------- UI bindings ------------------------------ */
+function bindBtn(el,fn){ if(!el) return; el.addEventListener('click',()=>{ Audio2.resume(); Audio2.ui(); fn(); }); }
+bindBtn($('btnHamburger'),()=>openDrawer());
+bindBtn($('drawerClose'),()=>closeDrawer());
+$('drawerOverlay').addEventListener('click',()=>closeDrawer());
+bindBtn($('drawerSettings'),()=>{ closeDrawer(); openSettings('game'); });
+bindBtn($('drawerRestart'),()=>{
+  closeDrawer();
+  if(G.mode==='menu'||(G.moves===0 && !G.over)) return;
+  if(G.over) startGame(G.mode,G.level,G.p1Name,G.p2Name);
+  else show('confirmRestart');
+});
+bindBtn($('drawerHome'),()=>{ closeDrawer(); if(G.over) toMenu(); else show('confirm'); });
+
+bindBtn($('btnCpu'),()=>show('diff'));
+bindBtn($('btnFriend'),()=>{
+  $('p1Input').value = '';
+  $('p2Input').value = '';
+  show('friendSetup');
+  setTimeout(()=>$('p1Input').focus(), 150);
+});
+
+bindBtn($('btnStartFriend'),()=>{
+  const p1 = ($('p1Input').value.trim()) || 'Player 1';
+  const p2 = ($('p2Input').value.trim()) || 'Player 2';
+  startGame('friend', 0, p1, p2);
+});
+
+bindBtn($('friendBack'),()=>show('menu'));
+
+[$('p1Input'), $('p2Input')].forEach(inp=>{
+  inp.addEventListener('focus', function(){ this.select(); });
+  inp.addEventListener('keydown', e=>{
+    if(e.key==='Enter'){
+      $('btnStartFriend').click();
+    }
+  });
+});
+
+
+let rulesReturn='menu';
+function openRules(){}
+const SOUND_ICON_ON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>`;
+const SOUND_ICON_OFF = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>`;
+
+function updateSoundBtn(){
+  const on = Audio2.on;
+  const btn = $('btnSound');
+  if(btn){
+    btn.classList.toggle('off', !on);
+    btn.innerHTML = on ? SOUND_ICON_ON : SOUND_ICON_OFF;
+    btn.title = on ? 'Sound: On' : 'Sound: Muted';
+  }
+}
+
+$('btnSound').addEventListener('click',()=>{
+  Audio2.toggle();
+  updateSoundBtn();
+  syncSettingsUI();
+});
+/* ---------------------------- settings UI ------------------------------ */
+let settingsReturn='menu';
+function swatchBoard(k){
+  const T=BOARD_THEMES[k], c=cnv(64,64), x=c.getContext('2d');
+  x.fillStyle=T.frame[0]; x.fillRect(0,0,64,64);
+  for(let r=0;r<4;r++)for(let q=0;q<4;q++){ x.fillStyle=(r+q)%2?T.dark[0]:T.light[0]; x.fillRect(8+q*12,8+r*12,12,12); }
+  x.strokeStyle=T.line; x.lineWidth=1.5; x.strokeRect(6.5,6.5,51,51);
+  return c;
+}
+function swatchPieces(k){
+  const P=PIECE_SETS[k], c=cnv(64,64), x=c.getContext('2d');
+  x.fillStyle='rgba(0,0,0,.25)'; x.fillRect(0,0,64,64);
+  const disc=(cx,cy,sp)=>{ const g=x.createRadialGradient(cx-5,cy-6,2,cx,cy,15);
+    g.addColorStop(0,sp[0]); g.addColorStop(.4,sp[1]); g.addColorStop(.8,sp[2]); g.addColorStop(1,sp[3]);
+    x.beginPath(); x.arc(cx,cy,15,0,7); x.fillStyle=g; x.fill();
+    x.lineWidth=1; x.strokeStyle='rgba(0,0,0,.5)'; x.stroke();
+    x.beginPath(); x.arc(cx,cy,9,0,7); x.strokeStyle='rgba(255,255,255,.22)'; x.stroke(); };
+  disc(22,26,P.a.sprite); disc(42,40,P.b.sprite);
+  return c;
+}
+function buildSwatches(){
+  const bs=$('boardSw'), ps=$('pieceSw');
+  if(bs){
+    bs.innerHTML='';
+    for(const k in BOARD_THEMES){
+      const d=document.createElement('div'); d.className='sw'; d.dataset.k=k;
+      d.appendChild(swatchBoard(k)); const sp=document.createElement('span'); sp.textContent=BOARD_THEMES[k].name; d.appendChild(sp);
+      d.addEventListener('click',()=>{ Audio2.resume(); Audio2.ui(); setBoardTheme(k); });
+      bs.appendChild(d);
+    }
+  }
+  if(ps){
+    ps.innerHTML='';
+    for(const k in PIECE_SETS){
+      const d=document.createElement('div'); d.className='sw'; d.dataset.k=k;
+      d.appendChild(swatchPieces(k)); const sp=document.createElement('span'); sp.textContent=PIECE_SETS[k].name; d.appendChild(sp);
+      d.addEventListener('click',()=>{ Audio2.resume(); Audio2.ui(); setPieceSet(k); });
+      ps.appendChild(d);
+    }
+  }
+}
+function syncSettingsUI(){
+  document.querySelectorAll('#boardSw .sw').forEach(e=>e.classList.toggle('on',e.dataset.k===SETTINGS.board));
+  document.querySelectorAll('#pieceSw .sw').forEach(e=>e.classList.toggle('on',e.dataset.k===SETTINGS.pieces));
+  $('togHints').classList.toggle('on',!!SETTINGS.hints);
+  $('togCoords').classList.toggle('on',!!SETTINGS.coords);
+  $('togAutoRotate').classList.toggle('on',!!SETTINGS.autoRotate);
+  $('togSound').classList.toggle('on',Audio2.on);
+  updateSoundBtn();
+  document.querySelectorAll('#viewSeg2 .segb').forEach(b=>b.classList.toggle('on',b.dataset.v===G.view));
+}
+function openSettings(from){ settingsReturn=from; syncSettingsUI(); show('settings'); }
+buildSwatches();
+bindBtn($('btnSettings'),()=>openSettings('menu'));
+bindBtn($('btnSettings2'),()=>openSettings('game'));
+bindBtn($('settingsBack'),()=>{ if(settingsReturn==='game') showGame(); else show('menu'); });
+bindBtn($('settingsHome'),()=>{ if(G.mode==='menu'||G.over) toMenu(); else show('confirm'); });
+$('togHints').addEventListener('click',()=>{ Audio2.ui(); SETTINGS.hints=!SETTINGS.hints; saveSettings(); syncSettingsUI(); if(G.selected>=0){ const sq=G.selected, lg=G.legal; deselect(); select(sq,lg); } });
+$('togCoords').addEventListener('click',()=>{ Audio2.ui(); SETTINGS.coords=!SETTINGS.coords; saveSettings(); applyBoardTheme(); syncSettingsUI(); });
+$('togAutoRotate').addEventListener('click',()=>{
+  Audio2.ui();
+  SETTINGS.autoRotate=!SETTINGS.autoRotate;
+  saveSettings();
+  if(!SETTINGS.autoRotate && G.mode!=='menu'){
+    cam.azTarget = 0;
+  } else if(SETTINGS.autoRotate && G.mode==='friend'){
+    cam.azTarget = G.turn === 1 ? 0 : Math.PI;
+  }
+  syncSettingsUI();
+});
+$('togSound').addEventListener('click',()=>{ Audio2.toggle(); updateSoundBtn(); syncSettingsUI(); });
+document.querySelectorAll('#viewSeg2 .segb').forEach(b=>b.addEventListener('click',()=>{ Audio2.resume(); Audio2.ui(); setView(b.dataset.v,false); syncSettingsUI(); }));
+
+if($('btnView')) $('btnView').addEventListener('click',()=>{ Audio2.resume(); Audio2.ui(); setView(G.view==='2d'?'3d':'2d',true); });
+document.querySelectorAll('#viewSeg .segb').forEach(b=>{
+  b.addEventListener('click',()=>{ Audio2.resume(); Audio2.ui(); setView(b.dataset.v,false); });
+});
+window.addEventListener('keydown',e=>{ if(e.key==='v'||e.key==='V') setView(G.view==='2d'?'3d':'2d',true); });
+updateSoundBtn();
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+    if($('drawer').classList.contains('open')){
+      closeDrawer();
+    } else if($('settings').classList.contains('show')){
+      settingsReturn==='game'?showGame():show('menu');
+    } else if($('confirmRestart').classList.contains('show')){
+      showGame();
+    } else if(G.mode!=='menu'&&!G.over) show('confirm');
+  }
+  if(e.key==='m'||e.key==='M'){
+    if(G.mode!=='menu') $('drawer').classList.contains('open') ? closeDrawer() : openDrawer();
+  }
+  if(e.key==='r'||e.key==='R'){
+    if(G.mode!=='menu' && (G.moves > 0 || G.over)){
+      if(G.over) startGame(G.mode,G.level,G.p1Name,G.p2Name);
+      else show('confirmRestart');
+    }
+  }
+});
+
 /* ============================== RESIZE ================================= */
 function resize(){
   const w=window.innerWidth,h=window.innerHeight;

@@ -74,6 +74,37 @@
     <div id="toast">Capture is mandatory</div>
   </div>
 
+  <!-- Side Drawer / Moves History & Game Menu -->
+  <div id="drawerOverlay" class="drawer-overlay"></div>
+  <aside id="drawer" class="drawer">
+    <div class="drawer-header">
+      <div class="drawer-title"><span>📜</span> Moves & Menu</div>
+      <button class="drawer-close" id="drawerClose" title="Close">✕</button>
+    </div>
+    
+    <div class="drawer-stats">
+      <div class="dstat"><span class="dk">Mode</span><span class="dv" id="dMode">vs Computer</span></div>
+      <div class="dstat" style="text-align:right"><span class="dk">Moves</span><span class="dv" id="dMoves">0</span></div>
+    </div>
+
+    <div class="moves-section">
+      <div class="moves-hdr">
+        <span>#</span>
+        <span id="mhdrP1">Gold</span>
+        <span id="mhdrP2">Dark</span>
+      </div>
+      <div class="moves-list" id="movesList">
+        <div class="no-moves">No moves played yet</div>
+      </div>
+    </div>
+
+    <div class="drawer-actions">
+      <button class="wbtn small" id="drawerRules"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>How to play</button>
+      <button class="wbtn small" id="drawerRestart"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>Restart Match</button>
+      <button class="wbtn small gold" id="drawerHome" style="grid-column:1/-1"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>Main Menu</button>
+    </div>
+  </aside>
+
   <section id="settings" class="screen">
     <div class="panel wide">
       <div class="caption">Customize</div>
@@ -91,6 +122,36 @@
       <div class="row">
         <button class="wbtn small" id="settingsHome"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>Main Menu</button>
         <button class="wbtn small gold" id="settingsBack"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>Done</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="over" class="screen">
+    <div class="panel over-panel">
+      <div class="over-crest-wrapper">
+        <div class="over-laurel left">
+          <svg viewBox="0 0 24 48" fill="currentColor"><path d="M22 4c-3 4-7 10-7 18 0 8 4 14 7 18-2-1-6-4-8-8-3-6-4-12-2-19 2-7 6-11 7-9zM18 10c-2 3-5 8-5 14 0 6 3 11 5 14-2-1-5-3-6-7-2-5-3-9-1-14 2-5 5-8 7-7z"/></svg>
+        </div>
+        <div class="over-badge" id="overBadge">
+          <div class="badge-halo"></div>
+          <svg id="overIconWin" width="38" height="38" viewBox="0 0 24 24" fill="currentColor"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5zm14 3c0 .6-.4 1-1 1H6c-.6 0-1-.4-1-1v-1h14v1z"/><circle cx="12" cy="4" r="1.5" fill="#fff"/><circle cx="3" cy="5" r="1.2" fill="#fff"/><circle cx="21" cy="5" r="1.2" fill="#fff"/></svg>
+          <svg id="overIconLose" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="8" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="8" y2="15"/></svg>
+        </div>
+        <div class="over-laurel right">
+          <svg viewBox="0 0 24 48" fill="currentColor"><path d="M2 4c3 4 7 10 7 18 0 8-4 14-7 18 2-1 6-4 8-8 3-6 4-12 2-19-2-7-6-11-7-9zM6 10c2 3 5 8 5 14 0 6-3 11-5 14 2-1 5-3 6-7 2-5 3-9 1-14-2-5-5-8-7-7z"/></svg>
+        </div>
+      </div>
+      <div class="over-tag-pill" id="overTag">MATCH FINISHED</div>
+      <div class="result" id="overTitle">You win!</div>
+      <div class="caption over-caption" id="overSub">Every enemy piece captured</div>
+      <div class="stats over-stats">
+        <div class="stat stat-card"><div class="stat-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M10 2h4"/><path d="m19 5-1.5 1.5"/></svg></div><div class="k">Time</div><div class="v" id="overTime">00:00</div></div>
+        <div class="stat stat-card"><div class="stat-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5zm14 3c0 .6-.4 1-1 1H6c-.6 0-1-.4-1-1v-1h14v1z"/></svg></div><div class="k">Kings</div><div class="v" id="overKings">0</div></div>
+        <div class="stat stat-card"><div class="stat-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></div><div class="k">Moves</div><div class="v" id="overMoves">0</div></div>
+      </div>
+      <div class="row over-actions">
+        <button class="wbtn small gold" id="btnRematch"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>Rematch</button>
+        <button class="wbtn small" id="btnMenu2"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>Menu</button>
       </div>
     </div>
   </section>
