@@ -56,6 +56,178 @@
   </section>
 
   <section id="rules" class="screen">
+    <div class="panel wide rules-modal-panel">
+      <div class="rules-modal-header">
+        <div class="rules-header-badge">
+          <svg viewBox="0 0 24 24"><path d="M12 2L9.5 8.5 3 9.5 8 14l-1.5 7 5.5-3.5 5.5 3.5-1.5-7 5-4.5-6.5-1L12 2z"/></svg>
+          OFFICIAL RULES
+        </div>
+        <div class="rules-title">HOW TO PLAY CHECKERS</div>
+        <div class="rules-divider"></div>
+      </div>
+
+      <!-- Segmented Tab Navigation -->
+      <div class="rules-tabs-nav">
+        <button class="rules-tab-btn active" data-rtab="movement">
+          <svg viewBox="0 0 24 24"><path d="M12 2a4 4 0 0 0-4 4c0 1.62 1 3 2.4 3.7A4 4 0 0 0 7 13.5v.5h10v-.5a4 4 0 0 0-3.4-3.8C15 9 16 7.62 16 6a4 4 0 0 0-4-4zm-6 16v2h12v-2c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2z"/></svg>
+          <span>Movement</span>
+        </button>
+        <button class="rules-tab-btn" data-rtab="captures">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="14.5" y1="17.5" x2="3" y2="6"></line><path d="m10 13 4 4"></path><path d="m14 17-2 2"></path><path d="m2 2 3 3"></path><line x1="9.5" y1="6.5" x2="21" y2="18"></line><path d="m14 11-4-4"></path><path d="m10 7 2-2"></path><path d="m22 22-3-3"></path></svg>
+          <span>Captures</span>
+        </button>
+        <button class="rules-tab-btn" data-rtab="kings">
+          <svg viewBox="0 0 24 24"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5zm14 3c0 .6-.4 1-1 1H6c-.6 0-1-.4-1-1v-1h14v1z"/></svg>
+          <span>Kings</span>
+        </button>
+        <button class="rules-tab-btn" data-rtab="victory">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"></circle><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"></path></svg>
+          <span>Strategy</span>
+        </button>
+      </div>
+
+      <!-- Tab Content Area -->
+      <div class="rules-tab-content active" id="rtab-movement">
+        <div class="rules-card">
+          <div class="rcard-hdr">
+            <span class="rcard-tag">DIAGONAL STEPS</span>
+            <h3 class="rcard-title">Standard Movement</h3>
+          </div>
+          <p class="rcard-desc">Checkers is played exclusively on the <b>32 dark squares</b> of the board. Normal pieces advance <b>1 step diagonally forward</b> into an unoccupied adjacent square.</p>
+          
+          <div class="diagram-wrap">
+            <div class="rcard-diagram">
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark target"><div class="target-dot"></div><span>Target ↖</span></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark target"><div class="target-dot"></div><span>Target ↗</span></div>
+              <div class="rdiag-cell dark"></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark"><div class="diag-piece gold">♟</div></div>
+              <div class="rdiag-cell light"></div>
+            </div>
+            <div class="diag-arrow-indicator">↖ ↗ Forward Diagonal Steps</div>
+          </div>
+        </div>
+
+        <div class="rules-card highlight">
+          <div class="rcard-hdr">
+            <span class="rcard-tag info">SMART CONTROLS</span>
+            <h3 class="rcard-title">Selecting & Moving</h3>
+          </div>
+          <p class="rcard-desc">Tap any piece to select it. Glowing green target markers highlight all legal destinations. Tap the green marker to move smoothly.</p>
+        </div>
+      </div>
+
+      <div class="rules-tab-content" id="rtab-captures">
+        <div class="rules-card alert-card">
+          <div class="rcard-hdr">
+            <span class="rcard-tag alert">MANDATORY RULE</span>
+            <h3 class="rcard-title">Jumping & Capturing</h3>
+          </div>
+          <p class="rcard-desc">When an opponent piece is diagonally adjacent and the square directly behind it is empty, you must <b>jump over and capture</b> it.</p>
+          
+          <div class="diagram-wrap">
+            <div class="rcard-diagram">
+              <div class="rdiag-cell dark"></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark target"><div class="target-dot"></div><span>Land ↗</span></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark"><div class="diag-piece dark-p">♟<span class="diag-badge-cap">✕ CAP</span></div></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark"></div>
+              <div class="rdiag-cell dark"><div class="diag-piece gold">♟</div></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark"></div>
+              <div class="rdiag-cell light"></div>
+            </div>
+            <div class="diag-arrow-indicator" style="color:#f87171">↷ Jump Over Enemy Piece</div>
+          </div>
+
+          <div class="rcard-callout">
+            <span class="callout-icon">⚠️</span>
+            <div class="callout-text"><b>Strict Rule:</b> If any capture is available on your turn, you <b>must</b> take it. Standard non-jump moves are prohibited until all captures are resolved.</div>
+          </div>
+        </div>
+
+        <div class="rules-card">
+          <div class="rcard-hdr">
+            <span class="rcard-tag">MULTI-JUMPS</span>
+            <h3 class="rcard-title">Continuous Chain Jumps</h3>
+          </div>
+          <p class="rcard-desc">If a piece lands from a jump and another jump is immediately open, you <b>must continue jumping</b> in the exact same turn until all consecutive captures are completed.</p>
+        </div>
+      </div>
+
+      <div class="rules-tab-content" id="rtab-kings">
+        <div class="rules-card">
+          <div class="rcard-hdr">
+            <span class="rcard-tag gold-tag">PROMOTION</span>
+            <h3 class="rcard-title">Crowning a King 👑</h3>
+          </div>
+          <p class="rcard-desc">When a regular piece reaches the opponent's farthest back row (the King's Row), it is promoted and crowned with the royal emblem.</p>
+          
+          <div class="diagram-wrap">
+            <div class="rcard-diagram grid-3">
+              <div class="rdiag-cell dark target"><div class="target-dot"></div><span>↖</span></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark target"><div class="target-dot"></div><span>↗</span></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark"><div class="diag-piece king-p">👑</div></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark target"><div class="target-dot"></div><span>↙</span></div>
+              <div class="rdiag-cell light"></div>
+              <div class="rdiag-cell dark target"><div class="target-dot"></div><span>↘</span></div>
+            </div>
+            <div class="diag-arrow-indicator">360° Omnidirectional Move & Jump</div>
+          </div>
+        </div>
+
+        <div class="rules-card">
+          <div class="rcard-hdr">
+            <span class="rcard-tag">360° POWER</span>
+            <h3 class="rcard-title">Backwards & Forwards Diagonal</h3>
+          </div>
+          <p class="rcard-desc">Unlike normal pieces that only step forward, <b>Kings can move and jump both forwards and backwards diagonally</b>, making them formidable attackers.</p>
+        </div>
+      </div>
+
+      <div class="rules-tab-content" id="rtab-victory">
+        <div class="rules-card">
+          <div class="rcard-hdr">
+            <span class="rcard-tag trophy-tag">WINNING</span>
+            <h3 class="rcard-title">How to Win</h3>
+          </div>
+          <ul class="rcard-list">
+            <li><b>Total Wipeout:</b> Capture all 12 of your opponent's pieces.</li>
+            <li><b>Trap & Blockade:</b> Surround and block your opponent so they have zero legal moves remaining.</li>
+          </ul>
+        </div>
+
+        <div class="rules-card">
+          <div class="rcard-hdr">
+            <span class="rcard-tag info">SHORTCUTS & CONTROLS</span>
+            <h3 class="rcard-title">Game Tools</h3>
+          </div>
+          <div class="rcard-grid-2">
+            <div class="rcontrol-item">
+              <span class="rctrl-key"><span>📐</span> 2D / 3D VIEW [V]</span>
+              <span class="rctrl-desc">Toggle between 3D table perspective and 2D tournament top-down.</span>
+            </div>
+            <div class="rcontrol-item">
+              <span class="rctrl-key"><span>📜</span> MOVES LOG [M]</span>
+              <span class="rctrl-desc">Open the side drawer to inspect algebraic move notation and match history.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rules-modal-footer">
+        <button class="wbtn small gold" id="rulesBack"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>Got It · Back</button>
+      </div>
+    </div>
+  </section>
 
   <div id="hud">
     <div class="bar top">

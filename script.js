@@ -1916,9 +1916,43 @@ bindBtn($('friendBack'),()=>show('menu'));
   });
 });
 
-
 let rulesReturn='menu';
-function openRules(){}
+function openRules(from='menu'){
+  rulesReturn = from;
+  const firstTab = document.querySelector('.rules-tab-btn');
+  if(firstTab) firstTab.click();
+  show('rules');
+}
+bindBtn($('drawerRules'),()=>{ closeDrawer(); openRules('game'); });
+bindBtn($('btnRules'),()=>openRules('menu'));
+bindBtn($('rulesBack'),()=>{ if(rulesReturn==='game') showGame(); else show('menu'); });
+
+document.querySelectorAll('.rules-tab-btn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    Audio2.resume(); Audio2.ui();
+    const tabKey = btn.dataset.rtab;
+    document.querySelectorAll('.rules-tab-btn').forEach(b=>b.classList.toggle('active', b===btn));
+    document.querySelectorAll('.rules-tab-content').forEach(c=>c.classList.toggle('active', c.id===`rtab-${tabKey}`));
+  });
+});
+bindBtn($('diffBack'),()=>show('menu'));
+document.querySelectorAll('#diff .wbtn[data-d]').forEach(b=>{
+  bindBtn(b,()=>startGame('cpu',parseInt(b.dataset.d,10)));
+});
+bindBtn($('btnRematch'),()=>startGame(G.mode,G.level,G.p1Name,G.p2Name));
+bindBtn($('btnMenu2'),()=>toMenu());
+
+
+bindBtn($('btnRestart'),()=>{
+  if(G.mode==='menu'||(G.moves===0 && !G.over)) return;
+  if(G.over) startGame(G.mode,G.level);
+  else show('confirmRestart');
+});
+bindBtn($('confirmRestartYes'),()=>startGame(G.mode,G.level));
+bindBtn($('confirmRestartNo'),()=>showGame());
+bindBtn($('btnHome'),()=>{ if(G.over) toMenu(); else show('confirm'); });
+bindBtn($('confirmYes'),()=>toMenu());
+bindBtn($('confirmNo'),()=>showGame());
 const SOUND_ICON_ON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>`;
 const SOUND_ICON_OFF = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>`;
 
